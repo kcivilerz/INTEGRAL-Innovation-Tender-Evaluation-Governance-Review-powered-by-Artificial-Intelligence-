@@ -1,0 +1,1 @@
+"""INTEGRAL application package."""
