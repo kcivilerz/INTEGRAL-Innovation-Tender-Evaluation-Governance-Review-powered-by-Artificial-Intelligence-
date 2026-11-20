@@ -22,14 +22,18 @@ MarkupSafe==3.0.2
 narwhals==1.47.1
 numpy==2.3.1
 openai==1.97.0
+openpyxl==3.1.5
 packaging==25.0
 pandas==2.3.1
 pillow==11.3.0
 protobuf==6.31.1
+PyMuPDF==1.26.7
+pypdf==5.9.0
 pyarrow==21.0.0
 pydantic==2.11.7
 pydantic_core==2.33.2
 pydeck==0.9.1
+pyxlsb==1.0.10
 python-dateutil==2.9.0.post0
 python-dotenv==1.1.1
 pytz==2025.2
@@ -50,3 +54,4 @@ typing-inspection==0.4.1
 typing_extensions==4.14.1
 tzdata==2025.2
 urllib3==2.5.0
+xlrd==2.0.1
