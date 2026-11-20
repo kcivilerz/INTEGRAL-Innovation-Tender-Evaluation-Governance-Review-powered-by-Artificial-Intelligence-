@@ -4,7 +4,10 @@ from unittest import TestCase
 
 import pymupdf
 
-from tender_summary_rag import analyze_tender_pdf
+from tender_summary_rag import (
+    _truncate_before_response_details,
+    analyze_tender_pdf,
+)
 
 
 def _response(value: dict) -> SimpleNamespace:
@@ -82,6 +85,21 @@ class _FakeClient:
 
 
 class TenderSummaryAnalysisTests(TestCase):
+    def test_truncates_when_response_details_heading_is_split_across_lines(
+        self,
+    ) -> None:
+        text = (
+            "Tender summary\n"
+            "RESPONSE\n"
+            "DETAILS\n"
+            "Ignored Supplier, SGD 500.00"
+        )
+
+        self.assertEqual(
+            _truncate_before_response_details(text),
+            ("Tender summary", True),
+        )
+
     def test_retries_empty_text_extraction_with_vision_before_response_details(
         self,
     ) -> None:

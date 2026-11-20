@@ -90,11 +90,16 @@ def _parse_json_response(content: str | None) -> dict:
 
 
 def _truncate_before_response_details(text: str) -> tuple[str, bool]:
-    kept_lines = []
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for line_index, line in enumerate(lines):
         if _RESPONSE_DETAILS_HEADING.fullmatch(line):
-            return "\n".join(kept_lines).strip(), True
-        kept_lines.append(line)
+            return "\n".join(lines[:line_index]).strip(), True
+        for end_index in range(line_index + 1, min(line_index + 3, len(lines))):
+            heading = " ".join(
+                part.strip() for part in lines[line_index : end_index + 1]
+            )
+            if _RESPONSE_DETAILS_HEADING.fullmatch(heading):
+                return "\n".join(lines[:line_index]).strip(), True
     return text.strip(), False
 
 
@@ -366,10 +371,10 @@ def analyze_tender_pdf(pdf_bytes: bytes, client: OpenAI, model: str) -> dict:
     reader = PdfReader(BytesIO(pdf_bytes))
     if reader.is_encrypted:
         raise ValueError("Password-protected PDFs are not supported.")
-    native_pages = [(page.extract_text() or "") for page in reader.pages]
-    if not native_pages:
+    if not reader.pages:
         raise ValueError("The PDF does not contain any pages.")
 
+    native_pages = []
     tenderer_pages = []
     response_value_pages = []
     visual_pages = []
@@ -383,11 +388,12 @@ def analyze_tender_pdf(pdf_bytes: bytes, client: OpenAI, model: str) -> dict:
         raise ValueError(f"Unable to open the PDF for visual analysis: {error}") from error
 
     with visual_document:
-        if len(visual_document) != len(native_pages):
+        if len(visual_document) != len(reader.pages):
             raise ValueError("The PDF page count could not be read consistently.")
         for page_index, visual_page in enumerate(visual_document):
             page_number = page_index + 1
-            native_text = native_pages[page_index]
+            native_text = reader.pages[page_index].extract_text() or ""
+            native_pages.append(native_text)
             page_text = native_text
             vision_result = None
 
