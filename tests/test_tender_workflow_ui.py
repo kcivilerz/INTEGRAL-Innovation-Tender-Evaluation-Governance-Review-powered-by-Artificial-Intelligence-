@@ -670,10 +670,13 @@ class TenderWorkflowUiTests(TestCase):
 
         self.assertEqual(folders[0]["name"], "VEBITS")
 
-    def test_individual_file_upload_requires_tenderer_prefix_convention(
+    def test_loose_files_require_a_reliable_tenderer_identity(
         self,
     ) -> None:
-        with self.assertRaisesRegex(ValueError, "VEBITS_03_Breakdown Costs.xlsx"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "could not be identified from the loose filenames",
+        ):
             _group_proposal_files(
                 [
                     {
@@ -683,6 +686,143 @@ class TenderWorkflowUiTests(TestCase):
                     },
                 ],
                 "Files named by tenderer",
+            )
+
+    def test_groups_loose_files_using_a_filename_tenderer_prefix(self) -> None:
+        folders = _group_proposal_files(
+            [
+                {
+                    "file_name": "Vebits_02_Offer.pdf",
+                    "content_type": "application/pdf",
+                    "content": b"offer",
+                },
+                {
+                    "file_name": "03_Breakdown Costs of Tender.xlsx",
+                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content": b"breakdown",
+                },
+                {
+                    "file_name": "04_Schedule of Rates.xlsx",
+                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content": b"rates",
+                },
+            ],
+            "One folder per tenderer",
+        )
+
+        self.assertEqual(folders[0]["name"], "Vebits")
+        self.assertEqual(
+            [document["file_name"] for document in folders[0]["documents"]],
+            [
+                "Vebits/Vebits_02_Offer.pdf",
+                "Vebits/03_Breakdown Costs of Tender.xlsx",
+                "Vebits/04_Schedule of Rates.xlsx",
+            ],
+        )
+
+    def test_extracts_tenderer_name_from_form_of_tender_pdf(self) -> None:
+        import pymupdf
+
+        pdf = pymupdf.open()
+        page = pdf.new_page()
+        page.insert_text((72, 72), "Name of Tenderer: Vebits AI Pte Ltd")
+        form_content = pdf.tobytes()
+        pdf.close()
+
+        folders = _group_proposal_files(
+            [
+                {
+                    "file_name": "Vebits_02_FOT (TL).pdf",
+                    "content_type": "application/pdf",
+                    "content": form_content,
+                },
+                {
+                    "file_name": "03_Breakdown Costs of Tender (CCTV).xlsx",
+                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content": b"breakdown",
+                },
+                {
+                    "file_name": "04_Schedule of Rates_(CCTV).xlsx",
+                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content": b"rates",
+                },
+                {
+                    "file_name": "C3 - Preliminary Conceptual Design.pdf",
+                    "content_type": "application/pdf",
+                    "content": b"design",
+                },
+                {
+                    "file_name": "C2 - Innovation and Development Elements.pdf",
+                    "content_type": "application/pdf",
+                    "content": b"innovation",
+                },
+                {
+                    "file_name": "A2-1-Pjm Resume_marcus_chen.pdf",
+                    "content_type": "application/pdf",
+                    "content": b"resume",
+                },
+            ],
+            "One folder per tenderer",
+        )
+
+        self.assertEqual(folders[0]["name"], "Vebits AI Pte Ltd")
+        self.assertEqual(
+            [document["file_name"] for document in folders[0]["documents"]],
+            [
+                "Vebits AI Pte Ltd/Vebits_02_FOT (TL).pdf",
+                "Vebits AI Pte Ltd/03_Breakdown Costs of Tender (CCTV).xlsx",
+                "Vebits AI Pte Ltd/04_Schedule of Rates_(CCTV).xlsx",
+                "Vebits AI Pte Ltd/C3 - Preliminary Conceptual Design.pdf",
+                "Vebits AI Pte Ltd/C2 - Innovation and Development Elements.pdf",
+                "Vebits AI Pte Ltd/A2-1-Pjm Resume_marcus_chen.pdf",
+            ],
+        )
+
+    def test_infers_name_from_shared_distinctive_filename_prefix(self) -> None:
+        folders = _group_proposal_files(
+            [
+                {
+                    "file_name": "InvigiloAITechnicalProposal.pdf",
+                    "content_type": "application/pdf",
+                    "content": b"proposal",
+                },
+                {
+                    "file_name": "InvigiloAIOrganizationChart.pdf",
+                    "content_type": "application/pdf",
+                    "content": b"organization chart",
+                },
+                {
+                    "file_name": "PricingSchedule.xlsx",
+                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content": b"pricing",
+                },
+            ],
+            "Files named by tenderer",
+        )
+
+        self.assertEqual(folders[0]["name"], "InvigiloAI")
+
+    def test_rejects_ambiguous_loose_files_from_multiple_tenderers(self) -> None:
+        with self.assertRaisesRegex(ValueError, "more than one tenderer"):
+            _group_proposal_files(
+                [
+                    {
+                        "file_name": "Vebits_02_Offer.pdf",
+                        "content_type": "application/pdf",
+                        "content": b"offer",
+                    },
+                    {
+                        "file_name": "ACME_03_Offer.pdf",
+                        "content_type": "application/pdf",
+                        "content": b"offer",
+                    },
+                    {
+                        "file_name": "PricingSchedule.xlsx",
+                        "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "content": b"pricing",
+                    },
+                ],
+                "One folder per tenderer",
             )
 
     def test_groups_folder_uploads_by_tenderer_subfolder(self) -> None:

@@ -69,13 +69,16 @@ current app session.
 1. **Published tender documents:** Upload the Invitation to Tender, GeBIZ
    templates, Technical Requirements, and evaluation matrix.
 2. **Tenderer submissions:** Upload one tenderer's proposal at a time using
-   individual files named with the tenderer name before the first underscore
-   (for example, `VEBITS_A1 - Organization Chart.pdf` and
-   `VEBITS_03_Breakdown Costs.xlsx`) or a folder for that tenderer. Review the
-   listed files and confirm that the folder is complete. Add the next tenderer
-   and repeat, or select **Complete upload all proposals** when finished. ZIP
-   files are not accepted. Limits are 25 MB per file, 100 MB total per
-   tenderer, and 200 files per tenderer.
+   loose files or a folder. For loose files, the app identifies the tenderer
+   locally from text in a Form of Tender PDF, a filename prefix, or a shared
+   distinctive filename prefix, then groups the other files in that batch
+   under the same tenderer. Scanned PDFs without selectable text cannot
+   provide a name this way. If the files do not provide a clear identity,
+   upload them inside a folder named for the tenderer. Review the listed files
+   and confirm that the folder is complete. Add the next tenderer and repeat,
+   or select **Complete upload all proposals** when finished. ZIP files are
+   not accepted. Limits are 25 MB per file, 100 MB total per tenderer, and
+   200 files per tenderer.
 3. **Price scoring:** Step 3 uses the tenderer names confirmed during upload
    and performs commercial evaluation in two explicit steps. Its summary is
    headed **Price Score (BCT only)**. **Step 1** extracts Breakdown Cost of Tender (BCT) prices

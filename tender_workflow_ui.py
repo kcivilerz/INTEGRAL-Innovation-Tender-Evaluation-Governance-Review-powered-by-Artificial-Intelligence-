@@ -1,11 +1,14 @@
 import hashlib
 import re
 from decimal import Decimal, InvalidOperation
+from io import BytesIO
 from pathlib import PurePosixPath, PureWindowsPath
 
 import pandas as pd
 import streamlit as st
 from openai import OpenAI, OpenAIError
+from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError, PdfReadError
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from evaluation_criteria_rag import (
@@ -88,6 +91,167 @@ def _uploaded_documents(files) -> list[dict]:
     ]
 
 
+def _extract_tenderer_name_from_text(text: str) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    tenderer_label = re.compile(
+        r"^(?:name\s+(?:(?:and\s+address\s+of|of)\s+)?(?:the\s+)?tenderer|"
+        r"tenderer(?:['\u2019]s)?\s+name|bidder(?:['\u2019]s)?\s+name)"
+        r"\s*[:\-\u2013]?\s*(.*)$",
+        re.IGNORECASE,
+    )
+    for index, line in enumerate(lines):
+        match = tenderer_label.match(line)
+        if not match:
+            continue
+        name = match.group(1).strip(" \t:;|-\u2013")
+        if not name and index + 1 < len(lines):
+            name = lines[index + 1].strip()
+        if name and not re.match(
+            r"^(?:address|date|telephone|contact|uen)\b",
+            name,
+            re.IGNORECASE,
+        ):
+            return name
+    return None
+
+
+def _extract_tenderer_name_from_pdf(file_name: str, content: bytes) -> str | None:
+    try:
+        reader = PdfReader(BytesIO(content))
+    except (FileNotDecryptedError, PdfReadError, ValueError) as error:
+        raise ValueError(
+            f"Unable to read {file_name} to identify the tenderer: {error}"
+        ) from error
+    if reader.is_encrypted:
+        raise ValueError(
+            f"{file_name} is password-protected and cannot be used to identify "
+            "the tenderer."
+        )
+    try:
+        page_text = []
+        for page_number, page in enumerate(reader.pages):
+            if page_number == 5:
+                break
+            page_text.append(page.extract_text() or "")
+    except (FileNotDecryptedError, PdfReadError, ValueError) as error:
+        raise ValueError(
+            f"Unable to extract tenderer details from {file_name}: {error}"
+        ) from error
+    return _extract_tenderer_name_from_text("\n".join(page_text))
+
+
+def _filename_tenderer_prefix(file_name: str) -> str | None:
+    stem = PurePosixPath(file_name).stem
+    prefix, separator, _ = stem.partition("_")
+    candidate = prefix.strip(" _-.")
+    letter_count = len(re.sub(r"[^A-Za-z]", "", candidate))
+    if (
+        not separator
+        or letter_count < 4
+        or re.match(r"^[A-Za-z]\d+[-.]\d+", candidate)
+    ):
+        return None
+    return candidate
+
+
+def _infer_tenderer_name_from_files(files: list[dict]) -> str:
+    form_of_tender_names = []
+    filename_prefixes = []
+    for item in files:
+        file_name = item["file_name"]
+        stem = PurePosixPath(file_name).stem
+        compact_stem = re.sub(r"[^a-z0-9]", "", stem.casefold())
+        if (
+            PurePosixPath(file_name).suffix.casefold() == ".pdf"
+            and (
+                "formoftender" in compact_stem
+                or "fot" in compact_stem
+            )
+        ):
+            tenderer_name = _extract_tenderer_name_from_pdf(
+                file_name,
+                item["content"],
+            )
+            if tenderer_name:
+                form_of_tender_names.append(tenderer_name)
+        prefix = _filename_tenderer_prefix(file_name)
+        if prefix:
+            filename_prefixes.append(prefix)
+
+    def normalize(name: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", name.casefold())
+
+    form_names_by_key = {
+        normalize(name): name for name in form_of_tender_names
+    }
+    if len(form_names_by_key) > 1:
+        raise ValueError(
+            "The uploaded Form of Tender files identify different tenderers. "
+            "Upload one tenderer's files per batch."
+        )
+    filename_names_by_key = {
+        normalize(name): name for name in filename_prefixes
+    }
+    if len(filename_names_by_key) > 1:
+        if not form_names_by_key:
+            raise ValueError(
+                "The uploaded filenames identify more than one tenderer. "
+                "Upload one tenderer's files per batch."
+            )
+        form_name_key = next(iter(form_names_by_key))
+        if any(
+            prefix_key not in form_name_key and form_name_key not in prefix_key
+            for prefix_key in filename_names_by_key
+        ):
+            raise ValueError(
+                "The tenderer name in the Form of Tender does not match the "
+                "tenderer names in the uploaded filenames."
+            )
+
+    if form_names_by_key:
+        return next(iter(form_names_by_key.values()))
+    if filename_names_by_key:
+        return next(iter(filename_names_by_key.values()))
+
+    stems = [PurePosixPath(item["file_name"]).stem for item in files]
+    shared_names = {}
+    for index, left in enumerate(stems):
+        for right in stems[index + 1 :]:
+            common_length = 0
+            for left_char, right_char in zip(left, right):
+                if left_char.casefold() != right_char.casefold():
+                    break
+                common_length += 1
+            candidate = left[:common_length].rstrip(" _-.")
+            letters = re.sub(r"[^A-Za-z]", "", candidate)
+            is_camel_case = (
+                any(char.islower() for char in candidate)
+                and any(char.isupper() for char in candidate[1:])
+            )
+            if (
+                len(letters) >= 5
+                and (
+                    is_camel_case
+                    or (candidate.isupper() and len(letters) >= 5)
+                )
+                and re.fullmatch(r"[A-Za-z][A-Za-z .&'-]*[A-Za-z]", candidate)
+            ):
+                shared_names[normalize(candidate)] = candidate
+    if len(shared_names) == 1:
+        return next(iter(shared_names.values()))
+    if len(shared_names) > 1:
+        raise ValueError(
+            "The uploaded filenames have multiple possible tenderer names. "
+            "Upload one tenderer's files in a folder named for the tenderer."
+        )
+    raise ValueError(
+        "The tenderer could not be identified from the loose filenames or "
+        "Form of Tender text. Include a text-readable Form of Tender with a "
+        "'Name of Tenderer' field, or upload the files inside a folder named "
+        "for the tenderer."
+    )
+
+
 def _group_proposal_files(
     uploaded_files: list[dict],
     upload_layout: str,
@@ -146,18 +310,23 @@ def _group_proposal_files(
         )
 
     if flat_file_upload:
-        for item in prepared_files:
-            file_stem = PurePosixPath(item["file_name"]).stem
-            tenderer_name, separator, _document_label = file_stem.partition("_")
-            tenderer_name = tenderer_name.strip(" _-")
-            if not separator or not tenderer_name:
-                file_name = PurePosixPath(item["file_name"]).name
-                raise ValueError(
-                    f"{file_name} must start with a tenderer name followed by "
-                    "an underscore, for example 'VEBITS_A1 - Organization "
-                    "Chart.pdf' or 'VEBITS_03_Breakdown Costs.xlsx'."
+        filename_prefixes = [
+            _filename_tenderer_prefix(item["file_name"])
+            for item in prepared_files
+        ]
+        if any(prefix is None for prefix in filename_prefixes):
+            tenderer_name = _infer_tenderer_name_from_files(prepared_files)
+            for item in prepared_files:
+                item["parts"] = (
+                    tenderer_name,
+                    PurePosixPath(item["file_name"]).name,
                 )
-            item["parts"] = (tenderer_name, PurePosixPath(item["file_name"]).name)
+        else:
+            for item, tenderer_name in zip(prepared_files, filename_prefixes):
+                item["parts"] = (
+                    tenderer_name,
+                    PurePosixPath(item["file_name"]).name,
+                )
     elif upload_layout == "Files named by tenderer":
         raise ValueError(
             "Select individual files named "
@@ -2055,10 +2224,10 @@ def render_tender_workflow() -> None:
                 "Parent folder containing tenderer folders",
             ),
             help=(
-                "For individual files, put the tenderer name before the first "
-                "underscore, e.g. 'VEBITS_A1 - Organization Chart.pdf' or "
-                "'VEBITS_03_Breakdown Costs.xlsx'. Files sharing that prefix "
-                "are automatically grouped together."
+                "Loose files are grouped automatically using a tenderer name "
+                "read locally from text in a Form of Tender PDF, a filename "
+                "prefix, or a shared distinctive filename prefix. Folder "
+                "uploads use their folder names."
             ),
             key="workflow_proposal_upload_layout",
         )
